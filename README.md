@@ -1,4 +1,4 @@
-# System Health Monitor
+# Monitor Internet and Power Status on Windows
 
 This project helps you watch basic system health on Windows.
 
