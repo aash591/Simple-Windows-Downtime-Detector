@@ -43,6 +43,30 @@ def resolve_host_name(env_settings):
             return value.strip()
     return (os.environ.get('COMPUTERNAME') or 'UNKNOWN').strip() or 'UNKNOWN'
 
+def clean_event_value(value):
+    return value.strip().strip('.').strip('"').strip("'")
+
+def extract_shutdown_user(message):
+    patterns = [
+        r'on behalf of user\s+(.+?)\s+for the following reason:',
+        r'behalf of user\s+(.+?)\s+for the following reason:',
+        r'user\s+(.+?)\s+for the following reason:'
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, message, re.IGNORECASE)
+        if match:
+            user_name = clean_event_value(match.group(1))
+            if user_name:
+                return user_name
+    return 'Unknown'
+
+def extract_shutdown_process(message):
+    match = re.search(r'process\s+(.+?)\s*\(', message, re.IGNORECASE)
+    if not match:
+        return 'Unknown'
+    process_name = clean_event_value(match.group(1))
+    return process_name or 'Unknown'
+
 def parse_events(days):
     with tempfile.NamedTemporaryFile(suffix='.csv', delete=False) as tf:
         tf.close()
@@ -116,13 +140,9 @@ def main():
         elif eid == 1074 and provider == 'User32':
             recognized = True
             action = 'Restart' if 'restart' in msg.lower() else 'Shutdown'
-            who = 'Unknown'
-            m1 = re.search(r'behalf of user\s+(\S+)', msg)
-            if m1: who = m1.group(1)
+            who = extract_shutdown_user(msg)
             
-            process = 'Unknown'
-            m2 = re.search(r'process\s+([^\s]+)\s*\(', msg)
-            if m2: process = m2.group(1)
+            process = extract_shutdown_process(msg)
             proc_name = os.path.basename(process)
             
             fp = proc_name
@@ -131,7 +151,7 @@ def main():
             elif 'wininit.exe' in proc_name.lower(): fp = 'Windows Update'
             elif 'svchost.exe' in proc_name.lower(): fp = 'Windows Service'
             
-            detail = f"{who} via {fp}"
+            detail = f"User: {who} | Source: {fp}"
             icon = ' R ' if action == 'Restart' else 'OFF'
             label = 'RESTART INITIATED' if action == 'Restart' else 'SHUTDOWN INITIATED'
             etype = action
@@ -363,6 +383,8 @@ def main():
         sv = ' !!' if ev['Severity'] == 'CRITICAL' else (' !' if ev['Severity'] == 'WARNING' else '')
         uid = ev['RawId'] if ev['RawId'] != 0 else ev['Icon']
         out.append(f"  {ts} [{uid}] {ev['Label']}{sv}")
+        if ev['Detail']:
+            out.append(f"      Details: {ev['Detail']}")
         if i in dt_map:
             out.append(f"  ---- DOWN TIME : {dt_map[i]} ----")
         first_in_day = False
